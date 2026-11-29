@@ -12,7 +12,8 @@
 4. [替换 SOP 执行器并重跑需求](#4-替换-sop-执行器并重跑需求)
 5. [交付模型：直建 PR vs 集成分支（二选一）](#5-交付模型直建-pr-vs-集成分支二选一)
 6. [升级到 0.4.1：从 v0.4.0 或更早版本](#6-升级到-041从-v040-或更早版本)
-7. [附录：API 速查与注意事项](#7-附录api-速查与注意事项)
+7. [升级到 0.4.3：从 v0.4.1](#7-升级到-043从-v041)
+8. [附录：API 速查与注意事项](#8-附录api-速查与注意事项)
 
 ---
 
@@ -260,6 +261,8 @@ docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopfor
 
 **为什么要写全文件名**：`migrations/` 里有两组撞号的脚本——`036_git_http_credentials.sql` 与 `036_assistant_steer_on_send.sql`，`039_platform_git_ssh_hosts.sql` 与 `039_schedule_execution_legacy_stats.sql`。不要用 `036_*.sql` 这样的通配符批量执行，会跑到不相干的脚本。038 还要求在 033 之后执行；本部署此前没有手工跑过 033（内置模板是随新版本 seed 进来的），如果 038 执行后内置模板没变化，先把 `033_generic_sop_mr_node.sql` 跑一遍再重跑 038。
 
+> **注意（2026-11-29 补）**：fork 的 main 已经前进到 0.4.3 之后（见第 7 章）。照本章只升到 0.4.1 的话，第 2 步 `git pull` 之后要再执行 `git checkout c31cb014`，否则第 6 步启动的会是 0.4.3 的代码，而 041 还没有执行。从 0.4.0 直接升到 0.4.3 的做法见 7.1。
+
 ### 6.4 升级后验证（按顺序）
 
 | # | 验证什么 | 怎么做 | 不通过的迹象 |
@@ -320,9 +323,216 @@ docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopfor
 
 ---
 
-## 7. 附录：API 速查与注意事项
+## 7. 升级到 0.4.3：从 v0.4.1
 
-### 7.1 当晚用过的 API（均可用浏览器登录态直接 fetch）
+> 本章和第 6 章一样，针对本部署的形态：**原生安装**（`./devctl.sh start`，底层是 `scripts/dev.sh`），平台直接跑在宿主机上，MySQL 是 compose 里的 `mysql` 容器。
+> 官方说明在 `CHANGELOG.md` 的 0.4.2、0.4.3 两节，以及 `docs/deployment.md` 的「Which migrations an upgrade needs」和「Migrating existing sandboxes to inline assets」两节。
+> **本章步骤还没有在服务器上执行过**，是按 0.4.3 的脚本和迁移文件整理的。
+
+### 7.1 先确认服务器在哪一版
+
+第 6 章写完时（2026-11-23）服务器还没有升级。平台接口不返回版本号，用下面两条命令看现状：
+
+```bash
+cd /home/jasonzhang/git/z_jordon/LoopForge
+git log --oneline -1                                    # 仓库检出的是哪个提交
+go version -m .local/bin/agentflow | grep vcs.revision  # 正在运行的平台是从哪个提交构建的
+```
+
+以第二条为准：`git pull` 之后如果没重启，两者会不一样。对照下表：
+
+| 构建用的提交 | 版本 | 接下来 |
+|--------------|------|--------|
+| 早于 `0ed34e60` | 0.4.0 | 可以直接升到 0.4.3：按本章做，在 7.4 里多执行一个脚本 |
+| `0ed34e60` 或 `c31cb014` | 0.4.1 | 从 7.3 开始 |
+| `6fde5a8f` 或更新 | 0.4.3 | 已升级，只做 7.7 的检查 |
+
+### 7.2 升级前必读
+
+**① 041 是这次升级里唯一不可逆的一步。**
+`041_native_sandbox_inline_assets.sql` 做三件事：把每张沙箱引用的 Dockerfile 复制进沙箱自己的记录；把 `local` 沙箱改成 `native`；最后**删掉 `dockerfiles` 和 `environments` 两张表**。它必须在旧平台停止之后、新平台启动之前执行。执行之后，0.4.3 之前的版本就读不了这份库了，回滚只能靠 7.3 的备份。
+
+**② 本部署的启动脚本只代劳一半。**
+`scripts/dev.sh` 在 0.4.3 里多了一步：启动前执行 `042_run_artifacts_content_mediumtext.sql`，把 `run_artifacts.content` 加宽。这一步不用管。
+它**不会**执行 041，也**不会**执行内置模板的三个迁移 `033`、`038`、`043`。这三个只有 `./start.sh pull` 和安装器会通过 `scripts/install-schema-extensions.sh` 回放。所以这四个脚本都要手工执行。
+
+**③ `local` 沙箱类型没有了。**
+0.4.3 起沙箱只有 Docker 和 native 两种。旧的「本地执行（仅可信任务）」会变成 native。native 沙箱在 Linux 上要靠 `bwrap`（bubblewrap），服务器上没有这个程序就用不了。对本部署的影响：
+
+- 项目里的「缺陷修复 SOP」用的是 `generic-docker`，不受影响。
+- 显式选了 `local` 的 LOOP 会被 041 改成 `generic-docker`。
+- 对话工作区（AI 助手）可选的沙箱会变。按代码，native 沙箱在当前机器上不可用时会被自动从候选里去掉，模型会从 Docker 沙箱里选。想固定用 Docker，到 设置 → AI 助手 → 对话工作区 里选。**这一条没有在本部署上验证。**
+
+**④ 界面改名，接口路径不变。**
+
+- 界面文案里的「SOP」改叫「LOOP」，内置模板改名为「通用缺陷修复 LOOP」等。你的项目副本名字不变。
+- 「环境资产」页变成「沙箱管理」，Dockerfile 不再是单独的资产。
+- API 路由和 workflow ID 都不变，第 8 章附录里的接口照常可用。`/api/dockerfiles` 和 `/api/environments` 两个接口被移除。
+
+**⑤ `.env` 会多出至多三项。**
+第一次启动时，`scripts/configure.sh` 会往 `.env` 追加 `LOOPFORGE_DATA_DIR`、`AGENTFLOW_CREDENTIAL_KEYS` 和 `AGENTFLOW_PROJECT_CREDENTIAL_KEY`，已有的不覆盖。后两个是密钥，从这以后 `.env` 要和数据库一起备份。
+
+**⑥ 项目副本不用重新复制。**
+内置的三个代码交付模板，从 0.4.0 到 0.4.3 图的形状和其它角色都没变，只改了两处：「发起 MR」提示词里的认证指令（0.4.1，见 6.1 ③），以及模板名称和提示词里的一个词（0.4.3）。你的「缺陷修复 SOP」副本是 8 节点，可以继续用。
+
+### 7.3 备份
+
+```bash
+cd /home/jasonzhang/git/z_jordon/LoopForge
+# 数据库全量导出。平台可以还在跑，MySQL 保持运行。
+docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --single-transaction --quick --no-tablespaces --set-gtid-purged=OFF --hex-blob loopforge' \
+  > .local/loopforge-pre-0.4.3-$(date +%Y%m%d-%H%M%S).sql
+ls -lh .local/loopforge-pre-0.4.3-*.sql     # 确认不是空文件
+```
+
+比 6.2 多了四个参数，和官方 `./start.sh pull` 在 041 之前做的备份一致：`--hex-blob` 让二进制列按十六进制导出；`--no-tablespaces` 和 `--set-gtid-purged=OFF` 去掉表空间和 GTID 信息，恢复时少踩权限问题；`--quick` 逐行取数。这次的备份是回滚的唯一依靠，不要跳过。
+
+### 7.4 升级步骤
+
+```bash
+cd /home/jasonzhang/git/z_jordon/LoopForge
+
+# 1. 停平台（不要加 --mysql）。先确认运行记录里没有进行中的 run。
+./devctl.sh stop
+
+# 2. 取新代码
+git pull
+
+# 3. 选要部署的状态（二选一）
+git checkout 6fde5a8f     # 发布版：上游 v0.4.3 + host-gateway 补丁
+# 不执行上一条，就是 main 的最新状态：v0.4.3 + 上游尚未发版的提交
+
+# 4. 仅当服务器还在 0.4.0：Git 凭据迁移 036（写全文件名，说明见 6.1 ①）
+docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' \
+  < migrations/036_git_http_credentials.sql
+
+# 5. 沙箱迁移 041。平台停着的时候执行，成功时没有输出
+docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' \
+  < migrations/041_native_sandbox_inline_assets.sql
+
+# 6. 按 7.5 检查 041 的结果，没问题再启动
+./devctl.sh start
+```
+
+关于第 3 步：
+
+- **推荐发布版。** `6fde5a8f` 是 fork 里「v0.4.3 + 本地补丁」的合并提交。
+- **不要检出上游的 `v0.4.3` 标签。** 它不带 host-gateway 补丁（上游 PR #1174 还没合并）。原生安装下，这个补丁是「发起 MR」节点里 `git credential fill` 能解析 `host.docker.internal` 的前提。
+- 检出具体提交后，仓库处于 detached HEAD。下次升级前先 `git checkout main`，再 `git pull`。
+- 部署 main 的最新状态也可以。它多出的 `047`、`048`、`049` 三个脚本只是建表和加列，新版本启动时会自动做。
+
+关于第 4 步：已经是 0.4.1 的服务器跳过。从 0.4.0 直接升到 0.4.3 是官方支持的做法，条件就是在新版本启动之前执行这一个脚本（`CHANGELOG.md` 的 0.4.2 一节）。
+
+### 7.5 检查 041 的结果
+
+```bash
+docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' <<'SQL'
+SELECT id,
+       JSON_UNQUOTE(JSON_EXTRACT(payload, '$.driver')) AS driver,
+       JSON_EXTRACT(payload, '$.dockerfile.content') IS NOT NULL AS has_dockerfile
+FROM sandboxes;
+SHOW TABLES LIKE 'dockerfiles';
+SHOW TABLES LIKE 'environments';
+SELECT id, JSON_UNQUOTE(JSON_EXTRACT(payload, '$.sandboxProfileId')) AS sandbox FROM workflows;
+SQL
+```
+
+应该看到：
+
+- `generic-docker` 一行：`driver` 是 `docker`，`has_dockerfile` 是 `1`。
+- `local` 一行（如果有）：`driver` 变成 `native`。
+- 两个 `SHOW TABLES` 都没有返回任何行。
+- `workflows` 里原来填 `local` 的行，现在是 `generic-docker`。
+
+041 可以重复执行。哪一项不对，先解决再启动，不要带着迁移到一半的库起新版本。
+
+### 7.6 启动之后：补内置模板的迁移
+
+平台健康之后执行。顺序不能换，三个脚本都可以重复执行；第 6 章已经跑过 033、038 的话，再跑一遍没有副作用。
+
+```bash
+cat migrations/033_generic_sop_mr_node.sql migrations/038_generic_sop_host_credentials.sql migrations/043_loop_terminology.sql \
+  | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge'
+
+# 确认：四个内置模板的名字都以 LOOP 结尾
+docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' <<'SQL'
+SELECT id, name FROM generic_templates;
+SQL
+```
+
+`migrations/` 里现在有三个 `036_` 开头的脚本、两个 `041_`、两个 `043_`，不要用 `036_*.sql` 这样的通配符。
+
+### 7.7 升级后验证
+
+| # | 验证什么 | 怎么做 | 不通过的迹象 |
+|---|---------|--------|-------------|
+| 1 | 沙箱迁移生效 | 7.5 的查询结果符合预期 | 见 7.5 |
+| 2 | 平台起来了 | `curl -s http://127.0.0.1:8090/api/health` 返回 `{"status":"ok"...}` | 起不来 → 看 `.local/platform.log` |
+| 3 | 跑的是新版本 | 界面左侧菜单出现「沙箱管理」。0.4.1 的界面里这一项叫「环境资产」 | 还是旧界面 → 强刷浏览器（Ctrl-Shift-R）；仍是旧的 → 按 7.1 查构建提交 |
+| 4 | 内置模板已改名 | 流程模板 →「内置」页签，名称以「LOOP」结尾 | 仍是「SOP」→ 7.6 没执行 |
+| 5 | 项目副本完好 | 流程模板 → 本项目：「缺陷修复 SOP」仍是 8 个节点；角色定义里 7 个角色仍是 Claude Code + `glm-5.3` | 节点显示「角色不可用」→ 刷新设计器 |
+| 6 | `.env` 多了密钥 | 下面两条命令各输出 `1` | 输出 `0` → 看 `.local/platform.log` 里 configure.sh 的输出 |
+| 7 | GitHub 还通 | 需求列表 → 更多 → 同步 GitHub，能拉到 Issue | 报 401/404 → 见 6.6 |
+| 8 | 端到端交付 | 挑一条需求跑到「发起 MR」，确认 GitHub 上出现 PR | 沙箱起不来或 MR 节点报凭据错误 → 见 7.9 第一行和 6.6 |
+
+第 6 项的两条命令（只输出条数，不显示密钥）：
+
+```bash
+grep -c '^AGENTFLOW_CREDENTIAL_KEYS=' .env
+grep -c '^AGENTFLOW_PROJECT_CREDENTIAL_KEY=' .env
+```
+
+从 0.4.0 直接升上来的，再补做第 6 章的两件事：6.4 的第 1、3、4 项（凭据回填、私有仓库、端到端交付）；`037` 等回滚窗口过了再执行（6.5）。
+
+### 7.8 不需要执行的迁移
+
+0.4.2 和 0.4.3 新增的其它脚本，对照本部署的情况：
+
+| 脚本 | 作用 | 本部署 |
+|------|------|--------|
+| `042_run_artifacts_content_mediumtext.sql` | 把 `run_artifacts.content` 从 TEXT 加宽到 MEDIUMTEXT | `dev.sh` 启动时自动执行 |
+| `040_assistant_approval_review_model.sql`、`041_project_join_requests.sql`、`042_issue_images.sql`、`042_project_credentials.sql`、`043_asset_evolution.sql`、`045_evolution_asset_queue.sql`、`046_evolution_sop_policies.sql` | 新功能需要的表和列 | 新版本启动时自动建 |
+| `036_enterprise_im_channels.sql`、`037_bot_binding_ownership.sql` | 飞书、钉钉、企业微信 Bot 的维护窗口迁移 | 没有配置 Bot，不执行 |
+| `042_skill_bodies_to_files.sql` | 把旧的技能正文搬进文件表 | 角色里没有挂上传的技能就不用执行；有的话在新版本启动之后执行 |
+| `044_product_delivery_review_rework.sql` | 内置「通用产品方案 LOOP」评审不通过时打回方案设计 | 本部署不用这个模板，可不执行 |
+| `016_public_optional_repositories.sql` | 更新内置模板里关于仓库绑定的说明 | 可选 |
+
+### 7.9 0.4.3 中与本部署相关的其它变化
+
+| 变化 | 对本部署的影响 |
+|------|---------------|
+| Docker 沙箱自带 Dockerfile（不兼容改动） | `generic-docker` 的 Dockerfile 由 041 从 `generic-backend` 复制进来。服务器上这份如果是没改过的出厂内容，复制进去的就是当前出厂的那一份，按官方说明镜像按 Dockerfile 内容复用，不会重新构建；之前手工改过的话，第一次运行会重新构建镜像。**未在本部署上验证** |
+| 企业 IM：飞书、钉钉 Bot；Bot 数据保留 90 天、记录保留 180 天 | 只清理 Bot 的交互记录、通知投递和网页确认草稿（`internal/botinteraction/retention.go`）。本部署没有 Bot |
+| Bot 密钥改用 `AGENTFLOW_CREDENTIAL_KEYS` 加密 | 同上。密钥在升级后的第一次启动时由 `configure.sh` 写进 `.env` |
+| 「帮我批准」改为 AI 评审做最终决定（0.4.2） | 只在 AI 助手里用了「帮我批准」模式时才有影响：评审不可用时，这次操作会被阻止 |
+| 项目凭证（`AGENTFLOW_PROJECT_CREDENTIAL_KEY`） | 新功能：项目级共享凭据。本部署不用；它的密钥同样在升级后的第一次启动时生成 |
+| RSI 工作台（资产进化） | 新功能，表在启动时自动建 |
+| 上游 main 尚未发版的提交（部署 main 时才带上） | 多数是网页界面的修复。另外两处：知识库改为每位用户自己接入只读连接器（见 `047` 的说明）；特权 Docker 沙箱启用 cgroup v2 委派（#1482） |
+
+### 7.10 回滚
+
+041 执行之后，旧版本读不了这份库。要回到 0.4.3 之前，需要停平台、用 7.3 的导出恢复数据库、检出升级前的提交，再启动：
+
+```bash
+./devctl.sh stop
+docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot loopforge' \
+  < .local/loopforge-pre-0.4.3-<时间戳>.sql
+git checkout <升级前的提交>
+./devctl.sh start
+```
+
+**恢复步骤没有演练过。** 所以 7.3 的备份做完要确认文件大小正常；如果在 041 之后、验证之前发现异常，先不要做别的操作。
+
+### 7.11 升级记录
+
+- 2026-11-27：fork 的 main 合并了上游 v0.4.3（`upstream/main @ be6918d7`，合并提交 `6fde5a8f`）。
+- 2026-11-29：fork 的 main 又合并了上游 main 在 v0.4.3 之后的 22 个提交（合并提交 `be6a9bed`），并推送到 fork。本章写于这一天，服务器还没有按本章升级。
+
+---
+
+## 8. 附录：API 速查与注意事项
+
+### 8.1 当晚用过的 API（均可用浏览器登录态直接 fetch）
 
 | 用途 | 请求 | 说明 |
 |------|------|------|
@@ -332,7 +542,7 @@ docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopfor
 | 查 run 状态 | `GET /api/runs/{id}` | `status`；`nodes` 是 **map** 不是数组，用 `Object.values()` |
 | 触发 GitHub 同步 | （界面）需求列表 → 更多 → 同步 GitHub | 等价 `POST /api/sync/now`（后台异步） |
 
-### 7.2 检查清单（新成员接入 GLM + GitHub）
+### 8.2 检查清单（新成员接入 GLM + GitHub）
 
 - [ ] 个人配置 → Claude Code：Key + Base URL + 模型目录已保存（显示「已配置」）
 - [ ] 个人配置 → GitHub：device flow 授权完成（显示「已配置」）
@@ -342,7 +552,7 @@ docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopfor
 - [ ] 需求的「关联 SOP」指向项目副本（列表「关联 SOP」列核对）
 - [ ] 需求列表 → 更多 → 同步 GitHub 已执行，Issue 带 GitHub 徽标进入列表
 
-### 7.3 其它注意事项
+### 8.3 其它注意事项
 
 - **凭据按人隔离**：没有全局环境变量可替所有人配 Claude Code key；API token 管理（`/api/auth/tokens`）只能用登录 Cookie，不允许 Bearer 自建。
 - **聊天路径同理**：AI 工作台 composer 里执行器选 Claude Code、模型选 GLM，Main Bot 对话同样不走 CodeBuddy。

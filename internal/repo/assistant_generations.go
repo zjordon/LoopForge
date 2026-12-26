@@ -203,6 +203,12 @@ func (r *AssistantRepo) generationClock() any {
 // BeginAssistantGeneration may lock a session that does not exist yet; two
 // first messages to new sessions can deadlock on that gap and are retried.
 func (r *AssistantRepo) BeginAssistantGeneration(g domain.AssistantGeneration, pending ...domain.AssistantSession) error {
+	return r.BeginAssistantGenerationAtVersion(g, nil, pending...)
+}
+
+// BeginAssistantGenerationAtVersion admits an automatic follow-up only on
+// the session version that produced it. Ordinary starts have no precondition.
+func (r *AssistantRepo) BeginAssistantGenerationAtVersion(g domain.AssistantGeneration, expected *time.Time, pending ...domain.AssistantSession) error {
 	return r.retryAssistantDeadlock(func() error {
 		return r.DB.Transaction(func(tx *gorm.DB) error {
 			var session assistantSessionRow
@@ -210,6 +216,9 @@ func (r *AssistantRepo) BeginAssistantGeneration(g domain.AssistantGeneration, p
 				return fmt.Errorf("无权访问会话")
 			} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
+			}
+			if expected != nil && (session.Updated == nil || !session.Updated.Equal(*expected)) {
+				return ErrAssistantSessionVersion
 			}
 			if len(pending) > 0 {
 				next := pending[0]
@@ -293,6 +302,10 @@ func (r *AssistantRepo) checkpointAssistantGeneration(g domain.AssistantGenerati
 			return fmt.Errorf("生成状态已变化")
 		}
 		current := generationPayload(row)
+		var priorPayload []byte
+		if g.Status == "running" && row.Status == "running" {
+			priorPayload = mustJSON(current)
+		}
 		if g.Steer == nil && current.Steer != nil {
 			g.Steer = current.Steer
 		}
@@ -301,7 +314,12 @@ func (r *AssistantRepo) checkpointAssistantGeneration(g domain.AssistantGenerati
 			current.NativeApprovals = nil
 		}
 		now := time.Now().UTC()
-		changes := map[string]any{"status": g.Status, "payload": mustJSON(current), "updated_at": r.generationClock()}
+		nextPayload := mustJSON(current)
+		changes := map[string]any{"updated_at": r.generationClock()}
+		if g.Status != "running" || row.Status != "running" || !bytes.Equal(nextPayload, priorPayload) {
+			changes["status"] = g.Status
+			changes["payload"] = nextPayload
+		}
 		if g.Status != "running" {
 			changes["finished_at"] = now
 		}

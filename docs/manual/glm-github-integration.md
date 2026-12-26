@@ -528,6 +528,16 @@ git checkout <升级前的提交>
 - 2026-11-27：fork 的 main 合并了上游 v0.4.3（`upstream/main @ be6918d7`，合并提交 `6fde5a8f`）。
 - 2026-11-29：fork 的 main 又合并了上游 main 在 v0.4.3 之后的 22 个提交（合并提交 `be6a9bed`），并推送到 fork。本章写于这一天，服务器还没有按本章升级。
 - 2026-11-29（同日稍后）：上游 main 在合并期间又进了 1 个提交（`611e752b`，交付页 GitHub PR 显示的修复），已补合并并推送（合并提交 `db2cd38f`）。至此 fork 的 main 与上游 main 对齐，带着 v0.4.3 之后的 23 个提交。
+- 2026-12-26：fork 的 main 合并了上游 main 自 `611e752b` 之后的 195 个提交（`upstream/main @ e66fbac1`，合并提交 `c2706ab3`），覆盖 v0.4.4、v0.4.5、v0.4.6 三个版本。合并前按 7.4 的提醒先 `git checkout main`（工作区原 detached 于 `6fde5a8f`），记完这条记录后已切回 `6fde5a8f`。**没有推送到 fork，服务器也没有升级，仍是 0.4.3。**
+  - 冲突两处。`CHANGELOG.md`：本地的 Unreleased 段保留在最前面。`internal/runtime/sandbox_docker.go`：上游给 `start()` 的网络设置加了 `NetworkDisabled` 分支（禁网的沙箱用 `--network none`），本地「每个沙箱都加 `host.docker.internal:host-gateway`」的补丁在新结构下重新落位，只对没有禁网的沙箱添加。
+  - 验证：`go build ./...` 通过。`go test ./...` 失败的用例都与合并无关。7 个是本机 git 输出中文报错、代码按英文报错串判断导致的（`internal/gitwork` 1 个、`internal/runtime` 5 个、`internal/engine` 1 个），在合并前的 `89fba813` 上逐个同样失败，加 `LC_ALL=C` 就通过。`internal/runner` 另有 2 个用例等执行机器注册只等 5 秒，所有包并发跑时超时，单独跑通过。
+  - 升级到 0.4.6 之前要先知道（**操作章节还没写，备份也没做**）：
+    - 工作区停在 main 时不要 `./devctl.sh start`。`scripts/build-binaries.sh` 每次都重新编译，会把 0.4.6 编出来，新版本启动时直接给 0.4.3 的库加表加列，等于跳过 7.3 备份的升级。
+    - 迁移：`047`–`056`（两个 `056` 都算）是建表和加列，新版本启动时自动补齐。`057_project_auto_sync.sql` 是数据迁移，不是建表：外部同步的定时拉取从平台级开关改成每个项目一个 `autoSyncEnabled`，只有原来的平台开关是开的才需要执行它；不执行的话，升级后各项目的定时拉取都是关的，要在项目里打开。
+    - `chatbot/package.json` 的依赖变了，先 `npm --prefix chatbot ci` 再 `npm --prefix chatbot run build`。
+    - `go.mod` 要求 go 1.26.12，第一次构建时会自动下载。
+    - `compose.yaml` 给 mysql 服务加了 `restart: unless-stopped`，容器按新配置重建后，机器重启时 MySQL 会自己起来。
+    - 官方升级说明要求连接的执行机器更新到 Runner 0.13.8（`docs/deployment.md` 的「Upgrading from v0.4.5 to v0.4.6」）。
 
 ---
 

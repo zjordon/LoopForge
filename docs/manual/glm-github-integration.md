@@ -13,7 +13,8 @@
 5. [交付模型：直建 PR vs 集成分支（二选一）](#5-交付模型直建-pr-vs-集成分支二选一)
 6. [升级到 0.4.1：从 v0.4.0 或更早版本](#6-升级到-041从-v040-或更早版本)
 7. [升级到 0.4.3：从 v0.4.1](#7-升级到-043从-v041)
-8. [附录：API 速查与注意事项](#8-附录api-速查与注意事项)
+8. [升级到 0.4.6：从 v0.4.3](#8-升级到-046从-v043)
+9. [附录：API 速查与注意事项](#9-附录api-速查与注意事项)
 
 ---
 
@@ -89,6 +90,8 @@ Issue 通过「同步」进入平台：tracker 遍历所有 `provider=github` �
 - **自动同步（可选）**：需求列表 → 更多 → 外部同步 → 勾选「自动同步」（默认间隔 300 秒）。
 - **重复同步安全**：本地已做的澄清结论、状态推进、描述修改不会被覆盖（`internal/tracker/github_test.go:64-73` 有专测）；GitHub 侧关闭的 Issue 会同步为已关闭。
 - GitHub 是**全量同步**，无单条重拉（逐条重同步只有 TAPd 有）。
+
+> **注意（2026-12-26 补）**：升到 0.4.6 之后，这里的入口和开关都变了：「同步 GitHub」变成需求列表「外部同步」面板里的「立即同步」，只拉当前项目；「自动同步」从平台设置挪到了每个项目。升级时见 8.2 ④。
 
 ---
 
@@ -166,6 +169,8 @@ Run 详情页第一节点「需求定型」失败（通常十几秒内、0 token
   「仅在用户明确要求且已配置目标 GitHub 仓库及凭据时创建 PR，不得自行合并」。没人明确要求时，agent 只在本地备好分支与 PR 素材，不推远端。
 
 **注意**：SOP run 成功后约 1 分钟工作区即被自动清理，且六个节点的产物快照均为 `.md` 报告、不含代码——若 agent 未推送，产出代码会随工作区一起丢失。先到服务器 `.local/workspaces/` 查工作区是否幸存；已删则只能从「开发实现」节点重跑。
+
+> **注意（2026-12-26 补）**：0.4.6 起这种情况有了兜底：run 成功、但检出目录里还有远端没有的改动时，平台会把它存成可用 `git apply` 的 diff 并告警。见 8.8。
 
 ### 5.2 两种交付模型
 
@@ -367,7 +372,7 @@ go version -m .local/bin/agentflow | grep vcs.revision  # 正在运行的平台�
 
 - 界面文案里的「SOP」改叫「LOOP」，内置模板改名为「通用缺陷修复 LOOP」等。你的项目副本名字不变。
 - 「环境资产」页变成「沙箱管理」，Dockerfile 不再是单独的资产。
-- API 路由和 workflow ID 都不变，第 8 章附录里的接口照常可用。`/api/dockerfiles` 和 `/api/environments` 两个接口被移除。
+- API 路由和 workflow ID 都不变，第 9 章附录里的接口照常可用。`/api/dockerfiles` 和 `/api/environments` 两个接口被移除。
 
 **⑤ `.env` 会多出至多三项。**
 第一次启动时，`scripts/configure.sh` 会往 `.env` 追加 `LOOPFORGE_DATA_DIR`、`AGENTFLOW_CREDENTIAL_KEYS` 和 `AGENTFLOW_PROJECT_CREDENTIAL_KEY`，已有的不覆盖。后两个是密钥，从这以后 `.env` 要和数据库一起备份。
@@ -528,11 +533,11 @@ git checkout <升级前的提交>
 - 2026-11-27：fork 的 main 合并了上游 v0.4.3（`upstream/main @ be6918d7`，合并提交 `6fde5a8f`）。
 - 2026-11-29：fork 的 main 又合并了上游 main 在 v0.4.3 之后的 22 个提交（合并提交 `be6a9bed`），并推送到 fork。本章写于这一天，服务器还没有按本章升级。
 - 2026-11-29（同日稍后）：上游 main 在合并期间又进了 1 个提交（`611e752b`，交付页 GitHub PR 显示的修复），已补合并并推送（合并提交 `db2cd38f`）。至此 fork 的 main 与上游 main 对齐，带着 v0.4.3 之后的 23 个提交。
-- 2026-12-26：fork 的 main 合并了上游 main 自 `611e752b` 之后的 195 个提交（`upstream/main @ e66fbac1`，合并提交 `c2706ab3`），覆盖 v0.4.4、v0.4.5、v0.4.6 三个版本。合并前按 7.4 的提醒先 `git checkout main`（工作区原 detached 于 `6fde5a8f`），记完这条记录后已切回 `6fde5a8f`。**没有推送到 fork，服务器也没有升级，仍是 0.4.3。**
+- 2026-12-26：fork 的 main 合并了上游 main 自 `611e752b` 之后的 195 个提交（`upstream/main @ e66fbac1`，合并提交 `c2706ab3`），覆盖 v0.4.4、v0.4.5、v0.4.6 三个版本。合并前按 7.4 的提醒先 `git checkout main`（工作区原 detached 于 `6fde5a8f`），记完这条记录后已切回 `6fde5a8f`。**写这一条时还没有推送；服务器没有升级，仍是 0.4.3。**
   - 冲突两处。`CHANGELOG.md`：本地的 Unreleased 段保留在最前面。`internal/runtime/sandbox_docker.go`：上游给 `start()` 的网络设置加了 `NetworkDisabled` 分支（禁网的沙箱用 `--network none`），本地「每个沙箱都加 `host.docker.internal:host-gateway`」的补丁在新结构下重新落位，只对没有禁网的沙箱添加。
   - 验证：`go build ./...` 通过。`go test ./...` 失败的用例都与合并无关。7 个是本机 git 输出中文报错、代码按英文报错串判断导致的（`internal/gitwork` 1 个、`internal/runtime` 5 个、`internal/engine` 1 个），在合并前的 `89fba813` 上逐个同样失败，加 `LC_ALL=C` 就通过。`internal/runner` 另有 2 个用例等执行机器注册只等 5 秒，所有包并发跑时超时，单独跑通过。
-  - 升级到 0.4.6 之前要先知道（**操作章节还没写，备份也没做**）：
-    - 工作区停在 main 时不要 `./devctl.sh start`。`scripts/build-binaries.sh` 每次都重新编译，会把 0.4.6 编出来，新版本启动时直接给 0.4.3 的库加表加列，等于跳过 7.3 备份的升级。
+  - 升级到 0.4.6 的操作步骤见第 8 章（**备份还没做**）。要点：
+    - 工作区停在 main 时不要 `./devctl.sh start`。`scripts/build-binaries.sh` 每次都重新编译，会把 0.4.6 编出来，新版本启动时直接给 0.4.3 的库加表加列，等于一次没做备份的升级（备份见 8.3）。
     - 迁移：`047`–`056`（两个 `056` 都算）是建表和加列，新版本启动时自动补齐。`057_project_auto_sync.sql` 是数据迁移，不是建表：外部同步的定时拉取从平台级开关改成每个项目一个 `autoSyncEnabled`，只有原来的平台开关是开的才需要执行它；不执行的话，升级后各项目的定时拉取都是关的，要在项目里打开。
     - `chatbot/package.json` 的依赖变了，先 `npm --prefix chatbot ci` 再 `npm --prefix chatbot run build`。
     - `go.mod` 要求 go 1.26.12，第一次构建时会自动下载。
@@ -542,9 +547,275 @@ git checkout <升级前的提交>
 
 ---
 
-## 8. 附录：API 速查与注意事项
+## 8. 升级到 0.4.6：从 v0.4.3
 
-### 8.1 当晚用过的 API（均可用浏览器登录态直接 fetch）
+> 本章和第 6、7 章一样，针对本部署的形态：**原生安装**（`./devctl.sh start`，底层是 `scripts/dev.sh`），平台直接跑在宿主机上，MySQL 是 compose 里的 `mysql` 容器。
+> 官方说明在 `CHANGELOG.md` 的 0.4.4、0.4.5、0.4.6 三节，以及 `docs/deployment.md` 的「Upgrading from v0.4.5 to v0.4.6」「Which migrations an upgrade needs」「Docker image cache compatibility」三节。
+> **本章步骤还没有在服务器上执行过**，是按 main 的脚本、迁移文件和代码整理的。标了「实测」的三项，是 2026-12-26 在本机的临时目录里单独跑过的，见 8.10。
+
+### 8.1 先确认服务器在哪一版
+
+```bash
+cd /home/jasonzhang/git/z_jordon/LoopForge
+git log --oneline -1                                    # 仓库检出的是哪个提交
+go version -m .local/bin/agentflow | grep vcs.revision  # 平台二进制是从哪个提交构建的
+```
+
+以第二条为准。2026-12-26 核对的结果是 `vcs.revision=6fde5a8f…`，也就是 11-29 升级 0.4.3 时构建的那一份。
+
+| 构建用的提交 | 版本 | 接下来 |
+|--------------|------|--------|
+| 早于 `6fde5a8f` | 0.4.1 或更早 | 先按第 7 章升到 0.4.3（041 必须先执行），再回来 |
+| `6fde5a8f` 到 `89fba813` 之间 | 0.4.3（含 v0.4.3 之后、合并 0.4.6 之前的提交） | 从 8.3 开始 |
+| `c2706ab3` 或更新 | 0.4.6 | 已升级，只做 8.6 的检查 |
+
+### 8.2 升级前必读
+
+**① 这次没有不可逆的迁移。**
+0.4.3 那次的 041 会删表，这次没有这样的步骤。新增的 `047`–`056` 都是建表和加列，不用手工执行：`scripts/dev.sh` 第 16 行的 `loopforge-account` 会调用 `repo.Open`，新版本的加表加列就在这一步做完，早于平台进程启动。唯一的数据迁移 `057` 是可选的，见 ④。
+
+**② 第一次用沙箱会重新构建一个约 4GB 的镜像。**
+上游在 0.4.4 给出厂沙箱配方加了 GitHub CLI（`gh`）。新版遇到没改过的出厂 Dockerfile（本部署的 `generic-docker` 就是），会把它改写成带 `gh` 的版本再用。镜像名是按 Dockerfile 内容算出来的摘要，内容变了名字就变，现有的 `agentflow-img-485c184d24f3977e` 对不上号。
+
+- 这是算出来的，不是猜的：本机现有镜像名里的 `485c184d24f3977e` 正是出厂配方的摘要，改写后的摘要变成 `538ec5f632b4490f`（实测，用 0.4.6 的函数核对过）。新镜像的完整名字是 `agentflow-cache-03ae71a9240c54ef-538ec5f632b4490f`。
+- 触发时机是升级后第一次有任务要用沙箱：开一个 AI 助手对话并发一条消息，或者 LOOP 的第一个节点。节点上会显示「首次运行：正在构建沙箱镜像…」，等构建完才开始执行。
+- 构建要联网装 apt 包和 npm 包。本机 12-26 构建同类镜像用了约 10 分钟、占 3.8GB；`/data` 现在剩 86GB。
+- 构建失败时节点会报 `docker build:` 开头的错误，多半是 apt 或 npm 的网络问题，排除后重试即可。
+- 旧镜像不会被自动删。回滚期间留着，之后按 8.9 清理。
+
+**③ 前端必须手工重建，否则是「0.4.6 的后端配 0.4.3 的界面」。**
+平台二进制在 Go 编译时把界面一起打进去。控制台（`web/`）是源码直接嵌入；AI 助手界面要先从 `chatbot/` 构建到 `web/native-chat/`。`scripts/build-binaries.sh` 只在 `web/native-chat/index.html` 不存在时才构建它，而这个目录被 Git 忽略，切换代码不会带动它。这次 `chatbot/package.json` 的依赖也变了，所以两步都要做（命令见 8.4 第 6 步）。实测（main @ `f20d2e1b`，Node 24.22、npm 11.19）：两步分别约 8 秒和 20 秒，入口文件从 0.4.3 的 `main-DafixDLV.js` 变成 `main-BQV6E9k1.js`。
+
+**④ 外部同步的「自动同步」，从平台上的一个开关变成了每个项目一个开关。**
+上游在 v0.4.6 之后的提交 `8bea1b54` 做了这个改动。开关从「需求列表 → 更多 → 外部同步」的平台设置挪到了项目上，平台管理员只保留同步间隔和 MCP 地址（平台管理 → 外部同步）。升级后**所有项目的定时拉取都是关的**，和以前开没开无关。处理办法二选一：
+
+- 项目少，在项目里打开：需求列表的「外部同步」面板里勾「为本项目启用自动同步」，点「保存项目同步配置」。
+- 项目多，执行 `057_project_auto_sync.sql`，它把旧的平台开关复制给每个已有项目。执行时机有讲究，见 8.4 第 2、5 步。
+
+**⑤ 要部署的是 main，它比上游 v0.4.6 多 9 个提交。**
+fork 里这次没有「v0.4.6 发布版 + 本地补丁」的单独合并提交。main 自 `c2706ab3` 起，代码是上游 main @ `e66fbac1` 加 host-gateway 补丁，也就是 v0.4.6（上游提交 `86bcbcd7`）再带 9 个未发版的提交：
+
+- 和本部署有关的 5 个：④ 的同步改动（`8bea1b54`）；派发 LOOP 前校验仓库（`ce3a1df1`）；路径穿越和嵌套 LOOP 可见性的安全修复（`f1d13526`）；仓库缓存清理范围的修复（`ef118965`）；Runner 命令补上 `AGENTFLOW_RUN_ID`（`4737b793`）。
+- 另外 4 个是 DeepSeek Harness 的插件和它的发布流程（`31115c07`、`7fbbffef`、`7c767427`、`e66fbac1`），与部署无关。
+
+和 7.4 第 3 步一样，**不要检出上游的 `v0.4.6` 标签**，它不带 host-gateway 补丁。
+
+**⑥ 项目读取权限收紧，平台级配置只有管理员能改。**
+0.4.4 起项目有 Owner 或成员时，只有他们和平台管理员能看到这个项目和它的需求、run，项目列表默认停在已加入的项目（`0796d680`）；能改项目内容的是 Owner、非访视成员和平台管理员。0.4.6 起，不属于任何项目的角色、技能、沙箱（包括出厂的 `generic-docker`）和同步设置，只有平台管理员能改（`dc57cd87`）。没有 Owner 也没有成员的项目照旧人人可见、可改。
+
+admin 是平台管理员，不受影响。如果还有别的账号在用这个平台，按 8.4 第 2 步查一下成员关系。
+
+**⑦ LOOP 默认不再带浏览器。**
+0.4.4 起 LOOP 运行不再自动准备 Chromium。要用的 LOOP 得在设计器里打开「浏览器验证」开关（「开启后为 LOOP 中的 Agent 准备 Chromium 和 Playwright MCP」）。AI 助手的对话工作区不受影响。「缺陷修复 SOP」副本如果原来靠浏览器做验证，升级后要打开这个开关。**这一条没有在本部署上验证。**
+
+**⑧ 工作区停在 main 上的时候，不要随手 `./devctl.sh start`。**
+`scripts/build-binaries.sh` 每次都重新编译。按 7.4 的约定，工作区固定在 `6fde5a8f`；一旦停在 main 上启动，就是一次没做 8.3 备份的升级。要么按 8.4 一次做完，要么做完后按 8.4 第 8 步切回去。
+
+### 8.3 备份
+
+平台和 MySQL 从 11-29 起都是停着的（`loopforge-mysql-1` 的退出时间是 11-29 12:15）。导出要求 MySQL 在跑，平台可以停着：
+
+```bash
+cd /home/jasonzhang/git/z_jordon/LoopForge
+
+# 0. 只把 MySQL 拉起来。这一步不要用 ./devctl.sh start
+docker compose up -d --wait mysql
+
+# 1. 数据库全量导出，参数同 7.3
+(umask 077; docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --single-transaction --quick --no-tablespaces --set-gtid-purged=OFF --hex-blob loopforge' \
+  > .local/loopforge-pre-0.4.6-$(date +%Y%m%d-%H%M%S).sql)
+ls -lh .local/loopforge-pre-0.4.6-*.sql     # 0.4.3 那次是 484M，大小应当相近
+
+# 2. 数据库里没有的东西：.env（含 0.4.3 起的密钥）、admin 密码、AI 助手的会话文件
+(umask 077; tar czf .local/loopforge-pre-0.4.6-files-$(date +%Y%m%d-%H%M%S).tgz .env .local/admin-password -C "$HOME" .agentflow)
+```
+
+关于「数据目录」：官方要求把数据库和数据目录一起备份。本部署没有用上 `LOOPFORGE_DATA_DIR` 指向的 `.data`，这个目录并不存在。`.env` 没有设 `AGENTFLOW_ASSISTANT_SESSION_DIR`、`AGENTFLOW_CONVERSATION_DIR`、`AGENTFLOW_CLARIFY_SESSION_DIR`，AI 助手的会话、对话工作区和澄清会话默认都落在 `~/.agentflow/`（12-26 为 636K）；LOOP 的工作区在 `.local/workspaces/`，跑完即清，当前是空的。所以第 2 步打包 `~/.agentflow` 就够了。
+
+### 8.4 升级步骤
+
+```bash
+cd /home/jasonzhang/git/z_jordon/LoopForge
+
+# 1. MySQL 在跑、备份做完（8.3）
+
+# 2. 升级前的现状，结果记下来。查询见下方，其中 auto_sync 一项决定第 5 步做不做
+
+# 3. 停平台，MySQL 保持运行。平台本来就没在跑时输出「平台未运行」
+./devctl.sh stop
+
+# 4. 取新代码（main 跟踪的是 fork）
+git checkout main
+git pull
+git log --oneline -1        # 应当不早于 f20d2e1b
+
+# 5. 仅当第 2 步查到 auto_sync 是 true：把旧的平台开关复制给每个已有项目
+docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' \
+  < migrations/057_project_auto_sync.sql
+
+# 6. 重建 AI 助手前端（8.2 ③）
+npm --prefix chatbot ci
+npm --prefix chatbot run build
+
+# 7. 构建、加表加列、启动
+./devctl.sh start
+
+# 8. 把工作区固定在这次部署的提交上，做法同 7.4 第 3 步
+git checkout --detach "$(git rev-parse main)"
+```
+
+第 2 步的查询：
+
+```bash
+docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' <<'SQL'
+SELECT JSON_EXTRACT(payload, '$.autoSyncEnabled') AS auto_sync FROM sync_config WHERE id = 'default';
+SELECT id, login_name, platform_role FROM users ORDER BY id;
+SELECT id, name, owner_user_id FROM projects;
+SELECT project_id, user_id, role FROM project_members ORDER BY project_id, user_id;
+SELECT id, name, runner_version, status FROM runners;
+SELECT id, name, enabled FROM schedule_jobs;
+SELECT status, COUNT(*) AS runs FROM runs WHERE status NOT IN ('succeeded', 'failed', 'cancelled') GROUP BY status;
+SQL
+```
+
+关于第 2 步：
+
+- `auto_sync` 是 `true`、`false` 还是 NULL（没有这个字段）。只有 `true` 才需要第 5 步。
+- `users` 里除了 admin 还有谁，他是不是某个项目的 Owner（`projects.owner_user_id`）或成员（`project_members`）。都不是的账号，升级后看不到那个项目（8.2 ⑥）。
+- `runners` 有记录的话，那些执行机器的 Runner 要更新到 0.13.8。没有记录就不涉及。
+- 平台停着的时候，最后一组查询如果有返回，是停机时被打断的 run。启动新版本后调度器按「接管」处理它们：请求取消遗留的节点任务，脚本节点可能重跑。有对外副作用的（比如推送）先人工确认。**这一条来自官方说明，没有在本部署上遇到过。**
+
+关于第 4 步：`git pull` 之后如果多了不认识的提交，先停下来看清来源再继续。fork 的 `main` 在 12-16 就被别处推进过一次（7.11）。本章之后 main 上如果只多了文档提交，不影响升级。
+
+关于第 5 步：
+
+- 057 把 `sync_config` 里 `autoSyncEnabled` 的值写进每个还没有这个字段的项目，然后删掉这个旧字段。已经带 `autoSyncEnabled` 的项目不会被改，脚本可以重复执行。
+- 必须赶在新版本第一次同步之前。新版本每次拉取结束都会用新的结构整体重写 `sync_config`（`internal/tracker/service.go` 里的 `PutSyncConfig`），旧字段在第一次「立即同步」或定时拉取之后就没了，057 的条件再也匹配不上。所以放在停旧平台之后、启动新平台之前。
+- 开关原来不是 `true` 的，这一步跳过。以后要用自动同步，在项目里打开就行。
+
+关于第 7 步：
+
+- MySQL 容器会被重建一次：main 的 `compose.yaml` 给 mysql 服务加了 `restart: unless-stopped`，compose 发现定义变了就重建容器。数据在命名卷 `loopforge_mysql-data` 里，不受影响。从此以后机器重启时 MySQL 会自己起来（用 `./devctl.sh stop --mysql` 手动停掉的除外），平台仍然要 `./devctl.sh start`。
+- 第一次构建要用 go 1.26.12（`go.mod` 的要求，`go` 会自动下载，241MB，本机已经有了）。实测光平台二进制一项就要 1 分 20 秒，其余几个辅助二进制另计。`devctl.sh` 最多等 6 分钟，超时会提示「6 分钟未就绪」，后台仍在构建，用 `./devctl.sh status` 看。
+- `.env` 不会被改动：`scripts/configure.sh` 对已有的 `.env`，这次只可能追加 `LOOPFORGE_OFFLINE`，而它只在环境里事先设了这个变量时才写。
+- 打印「启动失败」时看 `.local/platform.log` 的末尾。加表加列（`loopforge-account` 那一行）出错就停在这里，平台不会启动。
+
+关于第 8 步：固定之后仓库是 detached HEAD。下次升级前先 `git checkout main`，再 `git pull`，同 7.4。
+
+### 8.5 启动之后先核对
+
+```bash
+cd /home/jasonzhang/git/z_jordon/LoopForge
+curl -s http://127.0.0.1:8090/api/health                 # {"status":"ok"...}
+go version -m .local/bin/agentflow | grep vcs.revision   # 第 4 步看到的 main 提交
+entry=$(grep -o 'assets/main-[A-Za-z0-9_-]*\.js' web/native-chat/index.html | head -1); echo "$entry"
+grep -a -c "$entry" .local/bin/agentflow                 # 大于 0：二进制里带的就是磁盘上这份前端
+```
+
+`entry` 应当是 `assets/main-BQV6E9k1.js`。还是 `main-DafixDLV.js`，就是第 6 步没做，前端还是 0.4.3 的。
+
+数据库里，新版本启动过就该有这些表和列：
+
+```bash
+docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u loopforge loopforge' <<'SQL'
+SHOW TABLES LIKE 'assistant_activity_chunks';
+SHOW TABLES LIKE 'issue_attachments';
+SHOW COLUMNS FROM users LIKE 'disabled_at';
+SHOW COLUMNS FROM api_tokens LIKE 'sealed_token';
+SELECT id, JSON_EXTRACT(payload, '$.autoSyncEnabled') AS auto_sync FROM projects;
+SQL
+```
+
+- 前四条各返回一行。没有返回，说明加表加列没做完，不要继续。
+- 执行过 057 的话，`auto_sync` 一列显示 `true`；没执行就是 NULL。
+- 沙箱镜像要等第一次用沙箱时才构建。之后用 `docker image ls --filter 'reference=agentflow-cache-*'` 看，应当有 `agentflow-cache-03ae71a9240c54ef-538ec5f632b4490f`。
+
+### 8.6 升级后验证
+
+| # | 验证什么 | 怎么做 | 不通过的迹象 |
+|---|---------|--------|-------------|
+| 1 | 平台起来了 | `curl -s http://127.0.0.1:8090/api/health` 返回 `{"status":"ok"...}`；浏览器能登录 | 起不来 → 看 `.local/platform.log` |
+| 2 | 跑的是新版本 | 8.5 都对。界面上：流程设计器里多了「浏览器验证」开关；需求列表的「外部同步」面板有「立即同步」按钮 | 还是旧界面 → 强刷浏览器（Ctrl-Shift-R）；仍是旧的 → 8.5 的 `entry` 还是 `main-DafixDLV.js` 就是没重建前端，`vcs.revision` 还是 `6fde5a8f` 就是没重新构建 |
+| 3 | 项目还能进 | 需求列表还在，带 GitHub 徽标的需求条数和升级前一样（11-20 导入时是 29 条） | 看不到项目 → 8.2 ⑥，检查账号是不是项目成员 |
+| 4 | 项目副本完好 | 流程模板 → 本项目：「缺陷修复 SOP」仍是 8 个节点；角色定义里 7 个角色仍是 Claude Code + `glm-5.3` | 节点显示「角色不可用」→ 刷新设计器 |
+| 5 | 个人凭据还在 | 个人配置里 Claude Code、GitHub 两行仍是「已配置」 | 变成「未配置」→ 先按 8.9 回滚，再查原因 |
+| 6 | 沙箱能启动 | 开一个 AI 助手对话，或触发一条需求的 LOOP。第一次会显示「正在构建沙箱镜像」，等它结束 | `docker build:` 报错 → apt 或 npm 的网络问题；镜像名和 8.2 ② 写的不一样 → 以实际名字为准，不影响使用 |
+| 7 | GitHub 还通 | 需求列表 →「外部同步」→「立即同步」，能拉到 Issue。要定时拉取的，勾上「为本项目启用自动同步」再保存 | 报 401/404 → 见 6.6 |
+| 8 | 端到端交付 | 挑一条需求跑到「发起 MR」，确认 GitHub 上出现 PR。顺便看一眼新提交的 author（8.8 第一行） | 沙箱起不来或 MR 节点报凭据错误 → 见 7.9 第一行和 6.6 |
+| 9 | 执行机器（连过才有） | 设置 → 执行机器：Runner 版本不低于 0.13.8 | 偏低 → 按 `docs/conversation-native-cli.md` 更新 |
+
+### 8.7 不需要执行的迁移
+
+| 脚本 | 作用 | 本部署 |
+|------|------|--------|
+| `047`–`053`（0.4.4） | 知识库连接器及其调用统计、账号停用、访问密钥密文、预览站点的后端、执行机器改名 | 新版本启动时自动建，见 8.2 ① |
+| `054`、`055`、两个 `056`（0.4.6） | 对话活动分块、Main Bot 的技能与记忆、需求附件、通知里 @ 的成员 | 同上 |
+| `057_project_auto_sync.sql` | 把平台级的自动同步开关改写成每个项目一个 | 看旧开关：开着才执行（8.4 第 5 步） |
+| `044_product_delivery_review_rework.sql` | 内置「通用产品方案 LOOP」评审不通过时打回方案设计。上游这次又改过一次 | 本部署不用这个模板，可不执行。要用的话放在 `043` 之后执行，可重复 |
+| 其余 | 同 7.8 | 同 7.8 |
+
+`migrations/` 里现在有两组 `056_` 开头的脚本，加上 7.6 说过的 `036_`、`041_`、`043_`，都不要用通配符批量执行。
+
+### 8.8 0.4.4–0.4.6 中与本部署相关的其它变化
+
+| 变化 | 对本部署的影响 |
+|------|---------------|
+| 提交的 author 改用 GitHub 账号（`36910401`） | 0.4.3 时提交的 author 固定是「本地账号名 + `@users.noreply.loopforge.invalid`」。现在运行负责人有 GitHub 凭据时，平台拿这个凭据向 GitHub 查账号：名字用 GitHub 昵称（没有就用登录名），邮箱用 `ID+登录名@users.noreply.github.com`；令牌有 `user:email` 权限的话，改用 GitHub 上已验证的主邮箱。查询失败（3 秒超时）或者没有 GitHub 凭据时，仍是旧写法。也就是说，升级后 MR 里新提交的 author 会变。 |
+| run 成功但有代码没推送时会告警（`c601400d`） | 5.1 说的「run 成功但代码留在被清理的工作区」有了兜底。调度判定成功时，检查检出目录里远端没有的改动，把它存成可用 `git apply` 的 diff（undelivered-changes 产物），并记一条 `workspace.undelivered_changes` 事件，run 页和需求动态里都能看到。run 仍然算成功，要不要交付仍由 SOP 决定。 |
+| 外部同步按项目隔离（`8bea1b54`） | 除了开关（8.2 ④）：「立即同步」和定时拉取只作用于当前项目，项目的可写成员也能手动同步；同步日志和状态按项目隔离；GitHub 拉取改成按仓库的 Issue 编号和远端 ID 匹配本地记录，并限定在当前项目和当前远端，Issue 改了标题也能对上。附录 9.1 的 `POST /api/sync/now`：不带 `projectId` 时只有平台管理员能用，项目成员要带 `?projectId=<项目 id>`。 |
+| 派发 LOOP 前校验仓库（`ce3a1df1`） | 需求没绑仓库、项目也没有默认仓库时，派发会被拒，提示「派发 LOOP 前，请先为需求绑定代码仓库，或为项目设置默认仓库。」定时任务遇到这种需求会记为失败。本部署的项目有默认仓库，不受影响。 |
+| 定时任务保存后不再立刻执行（`ba54c5f6`、`0f7d4f3e`） | 新建或重新启用的定时任务：间隔型的等满一个间隔才第一次执行，cron 型的等到表达式里的第一个时间点。要马上跑用「立即执行」。任务列表里新增「下次执行」，是算出来的，不落库。已有的任务照旧按点执行。 |
+| 接管被打断的 run 时，先确认旧进程已停（`f808df89` 等） | 平台自己执行的 Docker 沙箱（0.4.4 起）：接管时先停掉上一个执行实例留在沙箱里的进程再继续，run 事件里会记「沙箱内仍有 N 个上一执行实例遗留的进程」。经执行机器（Runner）跑的任务（0.4.6 起）：确认不了进程已停的节点直接失败，不自动重派，要先到那台机器上核对对外副作用，再人工重试。 |
+| Claude Code 多了「认证方式」选项（`2f2ee6f2`） | 可选 API Key 或 Bearer Token。已保存的 Key 没有前缀，仍按 API Key 注入 `ANTHROPIC_API_KEY`，第 1 章的 GLM 接入不用动。 |
+| 成员账号可以停用（`050`） | 平台管理 → 成员账号：停用后立即不能登录，会话和访问密钥同时失效，数据保留。命令行等价物是 `.local/bin/loopforge-account -disable <登录名>` 和 `-enable <登录名>`。 |
+| 访问密钥可以回显（`051`） | 升级前创建的访问密钥只存了哈希，「访问密钥」页面上复制不出来，但照样能用；升级后新建的可以复制。 |
+| 沙箱镜像改了命名方式（`51df6f8f`） | 平台构建的镜像改名为 `agentflow-cache-<命名空间>-<摘要>`，命名空间由工作区根目录和数据库算出，本机是 `03ae71a9240c54ef`。平台只回收自己命名空间里没人用的标签，`agentflow-img-*` 旧标签不归它管，要手工清（8.9）。 |
+| LOOP 发布时校验节点图（`c1e5a72d`） | 「发布版本」时会检查节点图（0.4.4 新增了条件路由和分支汇合）。已发布的项目副本不受影响，下次发布时有问题会被拦下。**未在本部署上验证。** |
+| MySQL 下的一处修复（`137696ad`） | MR 交付产物的查找，在库的默认排序规则不是 `utf8mb4_unicode_ci` 的服务器上会报 `Illegal mix of collations`。本库是 `utf8mb4_unicode_ci`，不受影响。 |
+| 知识库不再内置（`047`，7.9 已提） | 平台不再自带知识库后端，改为每位用户自己接入只读连接器。旧的 `knowledge_settings`、`knowledge_submissions` 两张表保留。本部署没有用过内置知识库（未核实）。 |
+| 新功能 | 需求拆解与依赖、给人工确认节点指定确认人、按需求/角色/步骤选执行机器、HTML 原型预览、Main Bot 绑定技能和记忆、企业微信群机器人。都是要手动配置才生效的功能。 |
+
+### 8.9 回滚
+
+```bash
+cd /home/jasonzhang/git/z_jordon/LoopForge
+./devctl.sh stop
+
+# 用 8.3 的导出恢复数据库
+docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot loopforge' \
+  < .local/loopforge-pre-0.4.6-<时间戳>.sql
+
+git checkout 6fde5a8f
+
+# 前端也换回 0.4.3 的。web/native-chat 不随 Git 切换
+npm --prefix chatbot ci && npm --prefix chatbot run build
+
+./devctl.sh start
+```
+
+- 这次的表结构变化都是加法，0.4.3 不认识的新表和新列不影响它启动，旧镜像 `agentflow-img-485c184d24f3977e` 也还在。但 0.4.6 期间新写的数据它读不到：需求附件（`issue_attachments`）、超长对话的分块活动记录（`assistant_activity_chunks`）、被停用账号的 `disabled_at`（账号恢复可登录）。所以回滚以恢复备份为准。不恢复数据库、只退代码的做法没有验证过。
+- 如果新版本还没走到加表加列那一步（比如构建就失败了），库还是 0.4.3 的，`git checkout 6fde5a8f` 就够了。判断办法是 8.5 的那几条 `SHOW`。
+- MySQL 容器会再被重建一次，回到没有 restart 策略的旧定义，数据不受影响。
+- 恢复步骤和 7.10 一样，没有演练过。
+
+确认不再回滚之后，清掉旧镜像。做法同官方「Docker image cache compatibility」一节：
+
+```bash
+docker image ls --filter 'reference=agentflow-img-*:latest' --format '{{.Repository}}:{{.Tag}}'
+image=agentflow-img-485c184d24f3977e:latest
+docker ps -a --filter "ancestor=$image"    # 没有输出才继续
+docker image rm "$image"                    # 释放约 4.2GB
+```
+
+### 8.10 升级记录
+
+- 2026-12-26：fork 的 main 合并了上游 v0.4.4–v0.4.6 和之后的 9 个提交，并已推送（经过见 7.11）。本章写于这一天，对应的代码是 main @ `f20d2e1b`，服务器没有按本章升级。标「实测」的三项是这天在本机的临时目录里验证的：chatbot 的两条构建命令、`scripts/build-binaries.sh --platform`（1 分 18 秒）、新镜像的名字（用 0.4.6 的 `newDockerImageCache` 和 `dockerImageDigest` 核对）。
+
+---
+
+## 9. 附录：API 速查与注意事项
+
+### 9.1 当晚用过的 API（均可用浏览器登录态直接 fetch）
 
 | 用途 | 请求 | 说明 |
 |------|------|------|
@@ -552,9 +823,9 @@ git checkout <升级前的提交>
 | 查 SOP 清单 | `GET /api/bootstrap` → `workflows[]` | `generic:true` 为内置模板，`generic:false` 为项目副本 |
 | 改需求关联 SOP | `PUT /api/issues`（整对象回传） | 先 `GET /api/issues` 定位，改 `workflowId` 后回写 |
 | 查 run 状态 | `GET /api/runs/{id}` | `status`；`nodes` 是 **map** 不是数组，用 `Object.values()` |
-| 触发 GitHub 同步 | （界面）需求列表 → 更多 → 同步 GitHub | 等价 `POST /api/sync/now`（后台异步） |
+| 触发 GitHub 同步 | （界面）需求列表 → 更多 → 同步 GitHub | 等价 `POST /api/sync/now`（后台异步）。升到 0.4.6 后按钮改叫「立即同步」；不带 `projectId` 的 `POST /api/sync/now` 只有平台管理员能用，项目成员要带 `?projectId=<项目 id>`，见 8.8 |
 
-### 8.2 检查清单（新成员接入 GLM + GitHub）
+### 9.2 检查清单（新成员接入 GLM + GitHub）
 
 - [ ] 个人配置 → Claude Code：Key + Base URL + 模型目录已保存（显示「已配置」）
 - [ ] 个人配置 → GitHub：device flow 授权完成（显示「已配置」）
@@ -564,7 +835,7 @@ git checkout <升级前的提交>
 - [ ] 需求的「关联 SOP」指向项目副本（列表「关联 SOP」列核对）
 - [ ] 需求列表 → 更多 → 同步 GitHub 已执行，Issue 带 GitHub 徽标进入列表
 
-### 8.3 其它注意事项
+### 9.3 其它注意事项
 
 - **凭据按人隔离**：没有全局环境变量可替所有人配 Claude Code key；API token 管理（`/api/auth/tokens`）只能用登录 Cookie，不允许 Bearer 自建。
 - **聊天路径同理**：AI 工作台 composer 里执行器选 Claude Code、模型选 GLM，Main Bot 对话同样不走 CodeBuddy。

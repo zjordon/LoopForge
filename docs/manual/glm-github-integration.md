@@ -793,19 +793,25 @@ npm --prefix chatbot ci && npm --prefix chatbot run build
 ./devctl.sh start
 ```
 
-- 这次的表结构变化都是加法，0.4.3 不认识的新表和新列不影响它启动，旧镜像 `agentflow-img-485c184d24f3977e` 也还在。但 0.4.6 期间新写的数据它读不到：需求附件（`issue_attachments`）、超长对话的分块活动记录（`assistant_activity_chunks`）、被停用账号的 `disabled_at`（账号恢复可登录）。所以回滚以恢复备份为准。不恢复数据库、只退代码的做法没有验证过。
+- 这次的表结构变化都是加法，0.4.3 不认识的新表和新列不影响它启动。旧镜像已于 12-26 删除，回滚后第一次用沙箱会重新构建它（约 6–10 分钟）。但 0.4.6 期间新写的数据它读不到：需求附件（`issue_attachments`）、超长对话的分块活动记录（`assistant_activity_chunks`）、被停用账号的 `disabled_at`（账号恢复可登录）。所以回滚以恢复备份为准。不恢复数据库、只退代码的做法没有验证过。
 - 如果新版本还没走到加表加列那一步（比如构建就失败了），库还是 0.4.3 的，`git checkout 6fde5a8f` 就够了。判断办法是 8.5 的那几条 `SHOW`。
 - MySQL 容器会再被重建一次，回到没有 restart 策略的旧定义，数据不受影响。
 - 恢复步骤和 7.10 一样，没有演练过。
 
-确认不再回滚之后，清掉旧镜像。做法同官方「Docker image cache compatibility」一节：
+确认不再回滚之后，清掉旧镜像。做法同官方「Docker image cache compatibility」一节。12-26 实际执行时发现，`docker image rm` 只删掉了带标签的最后一层，父层还占着那 4.19GB，要按 ID 再删一次：
 
 ```bash
 docker image ls --filter 'reference=agentflow-img-*:latest' --format '{{.Repository}}:{{.Tag}}'
 image=agentflow-img-485c184d24f3977e:latest
 docker ps -a --filter "ancestor=$image"    # 没有输出才继续
-docker image rm "$image"                    # 释放约 4.2GB
+docker image rm "$image"                    # 只删掉最后一层
+
+# 父层是没有标签的，在 11-20 那天的 <none> 里（当时是 c36a465bda94）。确认没有容器用它，再按 ID 删
+docker image ls -a | grep '<none>' | grep '2026-11-20'
+docker image rm c36a465bda94               # 这一步才真正释放空间
 ```
+
+不要用 `docker image prune`：它会把这台机器上所有无标签的镜像一起清掉，包括别的项目的。
 
 ### 8.10 升级记录
 
@@ -814,9 +820,9 @@ docker image rm "$image"                    # 释放约 4.2GB
   - 备份：`.local/loopforge-pre-0.4.6-20261226-141410.sql`（523MB，104 张表）和 `.local/loopforge-pre-0.4.6-files-20261226-141421.tgz`。
   - 第 2 步查到：平台级自动同步开关是 `false`，只有 `admin` 一个账号，没有执行机器、定时任务和未结束的 run。所以第 5 步（057）跳过，8.2 ⑥ 不涉及。
   - 第 6、7 步：chatbot 重建 7 秒 + 20 秒，入口是 `main-BQV6E9k1.js`。`./devctl.sh start` 一次就绪，约 2 分半；日志显示 `.env` 未改动，MySQL 容器按新定义重建，加表加列正常。8.5 全部通过，表总数从 104 变成 111。
-  - 8.6：第 1–5、7、9 项通过。第 6 项用的是「平台验收 · 脚本与审批」（run `run-1798266154260944831`）：镜像构建约 6 分半、4.31GB，名字与 8.2 ② 一致；三个节点都成功，结束后沙箱容器已回收。第 8 项（真实需求跑到「发起 MR」）**没有做**，它会往 GitHub 推分支、建 PR。
+  - 8.6：第 1–5、7、9 项通过。第 6 项用的是「平台验收 · 脚本与审批」（run `run-1798266154260944831`）：镜像构建约 6 分半、4.31GB，名字与 8.2 ② 一致；三个节点都成功，结束后沙箱容器已回收。第 8 项（真实需求跑到「发起 MR」）没有做：它会往 GitHub 推分支、建 PR，用户决定不做。
   - 第 7 项的同步是 11-20 之后的第一次同步，需求状态随 GitHub 侧更新：`done 2 / todo 3 / closed 24` 变成 `todo 1 / closed 28`，数量仍是 29 条，没有重复。
-  - 旧镜像 `agentflow-img-485c184d24f3977e` 还留着，回滚窗口过后按 8.9 清理。局域网地址现在是 `http://192.168.5.9:8090`（首页写的 `192.168.5.7` 是 11-20 的地址）。
+  - 旧镜像 `agentflow-img-485c184d24f3977e` 当天就按用户要求删掉了，连同它的父层 `c36a465bda94`，以及测试套件留下的 3.8GB 镜像；`/data` 可用空间回到 90GB。**从这以后回滚到 0.4.3，第一次用沙箱要重新构建旧镜像。**局域网地址现在是 `http://192.168.5.9:8090`（首页写的 `192.168.5.7` 是 11-20 的地址）。
 
 ---
 

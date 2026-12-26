@@ -538,6 +538,7 @@ git checkout <升级前的提交>
     - `go.mod` 要求 go 1.26.12，第一次构建时会自动下载。
     - `compose.yaml` 给 mysql 服务加了 `restart: unless-stopped`，容器按新配置重建后，机器重启时 MySQL 会自己起来。
     - 官方升级说明要求连接的执行机器更新到 Runner 0.13.8（`docs/deployment.md` 的「Upgrading from v0.4.5 to v0.4.6」）。
+- 2026-12-26（同日稍后，推送前）：fetch 发现 fork 的 `main` 已经不在 `89fba813`：2026-12-16 07:40 有一笔不在这个工作区做的合并 `531a44a3`（「Merge upstream v0.4.5 (main @ d648d89a) into main」，父提交是 `89fba813` 和上游 `d648d89a`），手册和记忆里都没有记录，来源没有核实。它的内容是上一条合并的子集，已合并回本地 main（合并提交 `1cfec6ff`）。冲突仍是 `CHANGELOG.md`（对方没有 0.4.6 一节）和 `internal/runtime/sandbox_docker.go`（对方把 host-gateway 放在禁网判断之前，禁网的沙箱也会加），两处都取本地已验证的解法，合并后的文件树与 `94bb593f` 完全相同，所以没有重跑测试。随后 `git push origin main`，本地 main 与 fork 对齐。**服务器仍没有升级。**
 
 ---
 
